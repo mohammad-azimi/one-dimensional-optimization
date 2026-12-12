@@ -6,28 +6,70 @@ The project implements uniform search, a sequential grid scan, dichotomy,
 golden section, and Fibonacci search. All five receive an arbitrary Python
 function, interval, and tolerance. No optimizer library or derivative is used.
 
-## Quick start on Windows CMD
+## Desktop interface on Windows CMD
 
-Extract the ZIP first. Open CMD in the extracted `optimization_project` folder
-(the folder that contains `main.py`). Run:
+Open CMD in the project folder (the folder containing `main.py`). For a new
+environment, install the plotting dependency once:
 
 ```bat
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
-python main.py
-python research.py
-python -m unittest -v
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Python 3.10 or newer is required. The supplied results were generated with
-Python 3.12.14. Matplotlib is needed only for figures; the algorithms and
-validation tests use the Python standard library.
+If the project already has a working `.venv`, launch the interface directly:
+
+```bat
+.venv\Scripts\python.exe run_gui.py
+```
+
+The interface opens with the original course case. Choose **Class exercise 3**
+for `1/x + exp(x)` on `[0.5, 1]`, or enter the next objective yourself:
+
+1. Edit the expression in `x` and the interval endpoints. For named constants,
+   write an expression such as `(x - center)^2 + offset` and enter
+   `center=0.37, offset=2` in **Parameters**. Open **Syntax** for supported
+   operators and functions. Use radians and decimal points.
+2. Select the stopping criterion. Use **Final interval width (epsilon)** for
+   the classroom condition `b_final - a_final < epsilon`. The desktop passes
+   `delta = 0.49 * epsilon` to the existing solvers and checks the final width.
+   Use **Absolute x error (delta)** to reproduce the original report.
+   Enter several tolerances separated by commas to compare accuracy levels.
+3. Select methods and click **Run optimization**. **Advanced settings** also
+   accepts a comparison point, a plot sample count, and optional indices for
+   Fibonacci restarts. A reference point has no effect on the search and is
+   cleared when the objective or its parameters change.
+4. Choose the displayed tolerance above the table. Click a method and
+   open **Step history** to see its retained intervals and actual search
+   counts. **Updates** counts recorded bracket changes; for grid methods it
+   does not count individual grid samples.
+5. Use the other tabs for the objective with estimates, final brackets,
+   convergence, and function evaluation counts. The toolbar can zoom, pan,
+   or save the active plot as a PNG. **Export data** saves all tolerances to
+   CSV or JSON. JSON retains the full bracket history.
+
+For class exercise 3, the Golden section row should show 13 updates, 14 search
+calls, and 15 total calls. The final width is about `0.000959689`. The extra
+call reports the objective value at the midpoint. Plot samples and reference
+comparisons are excluded from both counters.
+
+## Command-line runs
+
+The CLI, its output format, and the original algorithms remain available:
+
+```bat
+.venv\Scripts\python.exe main.py
+.venv\Scripts\python.exe research.py
+.venv\Scripts\python.exe -m unittest -v
+```
+
+Python 3.10 or newer is required. Tkinter is included in the standard Python
+installer for Windows. Matplotlib is needed for the desktop and plots. The
+solvers and unit tests use the standard library.
 
 For numerical results without installing plotting packages:
 
 ```bat
-python main.py --no-plots
+.venv\Scripts\python.exe main.py --no-plots
 ```
 
 ## What to open for the presentation
@@ -35,19 +77,16 @@ python main.py --no-plots
 - `report/Optimization_Report.pdf` or the editable Word version.
 - `results/objective.png` for the graph.
 - `results/results.txt` for both experiment tables.
-- `problem.py` to show the replaceable problem definition.
-- `algorithms.py` to explain the five methods and evaluation counter.
-- `Presentation_Guide_FA.md` for Persian explanations and a short English script.
-- `Optimization_Demo.ipynb` for an optional step-by-step notebook in VS Code.
-
-The notebook imports the same code as the command-line application. Select
-your Python environment as its kernel, and run the cells from the top. If
-VS Code requests a kernel package, run `python -m pip install ipykernel` in
-the activated environment.
+- `algorithms.py` for the five methods, bracket logic, and evaluation counter.
+- `run_gui.py` for the desktop interface and its result views.
+- `gui_model.py` for expressions, input validation, and numerical runs.
+- `gui_plots.py` for the desktop charts.
+- `problem.py` for the CLI's replaceable problem definition.
 
 ## Live change in class
 
-Edit only `problem.py`: `objective_function`, `A`, `B`, `DELTAS`, and the
+In the desktop interface, enter the new inputs and run again. For a CLI
+demonstration, edit `problem.py`: `objective_function`, `A`, `B`, `DELTAS`, and the
 display label `DESCRIPTION`. Set `REFERENCE_X` and `REFERENCE_F` to `None`
 unless the exact answer for the new objective is known. These two values are
 used only for validation and figures; the algorithms never read them.
@@ -55,13 +94,13 @@ used only for validation and figures; the algorithms never read them.
 Save the file and run:
 
 ```bat
-python main.py --output results_live
+.venv\Scripts\python.exe main.py --output results_live
 ```
 
 You may also change the interval or requested accuracies from CMD:
 
 ```bat
-python main.py --a -2 --b 5 --delta 0.1 0.01 0.001 --output results_live
+.venv\Scripts\python.exe main.py --a -2 --b 5 --delta 0.1 0.01 0.001 --output results_live
 ```
 
 Example of a different problem to rehearse:
@@ -127,17 +166,18 @@ closeness of an estimate to the exact answer.
 
 ## Validation and limits
 
-`python -m unittest -v` runs five test groups, including 269 full accuracy
-and accounting scenarios, 65 Fibonacci budget checks, boundary minima,
-nonsmooth objectives, symmetric ties, invalid inputs, and a very short
-initial interval. Every retained bracket is checked against a known answer.
+`python -m unittest -v` checks accuracy and accounting, Fibonacci budgets,
+boundary minima, ties, invalid inputs, and already small intervals. The
+desktop tests also check expression handling, strict interval width for the
+class example, and export of bracket history.
 
 The guarantees assume a deterministic, finite, strictly unimodal objective.
 A graph supports the example but cannot prove an arbitrary function is
 unimodal. Multimodal or noisy functions need a different analysis. Extremely
 small tolerances can fail because different function values become
-indistinguishable in floating-point arithmetic. An evaluation cap prevents
-accidentally requesting a grid with millions of samples.
+indistinguishable in floating-point arithmetic. The desktop flags a sampled
+rise followed by a fall as a reason to check unimodality. An evaluation cap
+limits the number of grid samples.
 
 ## Sources
 
@@ -153,9 +193,3 @@ The formulas for the selected objective, the error convention, the terminal
 perturbation bound, and all numerical tables are derived or computed in this
 project. The implementation is written directly in Python, without copying
 an optimizer library implementation.
-
-Suggested commit message if you add this project to your archive:
-
-```text
-Add derivative-free one-dimensional optimization project and report
-```

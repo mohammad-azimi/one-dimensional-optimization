@@ -15,12 +15,14 @@ class EvaluationCounter:
     def __init__(self, function, limit=2_000_000):
         self.function = function
         self.calls = 0
+        # A fine grid can otherwise issue an impractically large number of calls.
         self.limit = limit
 
     def __call__(self, x):
         if self.calls >= self.limit:
             raise ValueError("Evaluation limit exceeded; increase delta.")
         self.calls += 1
+        # Every comparison needs a finite real number to choose a side reliably.
         value = float(self.function(x))
         if not math.isfinite(value):
             raise ValueError(f"Objective is not finite at x={x!r}.")
@@ -29,6 +31,8 @@ class EvaluationCounter:
 
 @dataclass
 class Result:
+    """Solver output and the sequence of intervals that support its estimate."""
+
     method: str
     delta: float
     x: float
@@ -42,17 +46,22 @@ class Result:
 
     @property
     def error_bound(self):
+        # If the minimum is still bracketed, its distance to the midpoint is
+        # at most half the bracket width. This is a bound rather than the error.
         return (self.right - self.left) / 2.0
 
     def to_dict(self):
+        """Include the computed bound when serializing result fields."""
         return {**asdict(self), "error_bound": self.error_bound}
 
 
 def _setup(function, a, b, delta):
+    """Check the inputs and give each search its own counter and history."""
     if not all(math.isfinite(v) for v in (a, b, delta)):
         raise ValueError("a, b and delta must be finite.")
     if a >= b or delta <= 0 or not math.isfinite(b - a):
         raise ValueError("Require a < b, delta > 0 and a finite interval.")
+    # Leave room to represent nearby probes at the scale of these endpoints.
     if delta < 32 * max(math.ulp(a), math.ulp(b)):
         raise ValueError("delta is too small for this floating-point scale.")
     counter = EvaluationCounter(function)
@@ -61,6 +70,8 @@ def _setup(function, a, b, delta):
 
 
 def _finish(name, counter, a, b, delta, history, stages=1):
+    """Return the midpoint and record the cost of evaluating it separately."""
+    # Account for rounding in the final subtraction at the width limit.
     if b - a > 2 * delta * (1 + 1e-12):
         raise ArithmeticError("Requested bracket width was not reached.")
     x = a + (b - a) / 2
@@ -71,7 +82,9 @@ def _finish(name, counter, a, b, delta, history, stages=1):
 
 
 def _grid(a, b, delta, limit):
+    """Use enough equal cells that any two consecutive cells span at most 2δ."""
     n = max(1, math.ceil((b - a) / delta))
+    # Reserve n+1 endpoint/grid calls and one final reporting call.
     if n + 2 > limit:
         raise ValueError("Grid too large; increase delta or omit grid methods.")
     return n, (b - a) / n
@@ -80,14 +93,18 @@ def _grid(a, b, delta, limit):
 def uniform_search(function, a, b, delta):
     """Sample the whole grid; bracket its best point by its neighbors."""
     f, history = _setup(function, a, b, delta)
+    # An already narrow bracket meets the location guarantee without searching.
     if b - a <= 2 * delta:
         return _finish("Uniform search", f, a, b, delta, history)
     n, h = _grid(a, b, delta, f.limit)
     best_i, best_value = 0, f(a)
     for i in range(1, n + 1):
+        # Use the exact input b for the last sample to avoid grid rounding there.
         value = f(b if i == n else a + i * h)
         if value < best_value:
             best_i, best_value = i, value
+    # Unimodality brackets the minimum between the neighbors of the best
+    # sample, or between that sample and its one neighbor at an endpoint.
     left = a + max(0, best_i - 1) * h
     right = min(b, a + min(n, best_i + 1) * h)
     history.append((f.calls, left, right))
@@ -105,10 +122,13 @@ def sequential_search(function, a, b, delta):
         x = b if i == n else a + i * h
         current = f(x)
         if current >= previous:
+            # x[i-1] was the best sample so far. Its neighbors are i-2 and i.
+            # Clamp the left index if the first step already went uphill.
             left, right = a + max(0, i - 2) * h, x
             break
         previous = current
     else:
+        # With no observed increase, the last grid cell brackets the minimum.
         left, right = a + (n - 1) * h, b
     history.append((f.calls, left, right))
     return _finish("Sequential scan", f, left, right, delta, history)
@@ -124,6 +144,9 @@ def dichotomy_search(function, a, b, delta):
         if not a < x1 < x2 < b:
             raise ArithmeticError("Dichotomy probes cannot be represented.")
         y1, y2 = f(x1), f(x2)
+        # With x1 < x2, the comparison rules out one external tail. Each
+        # update uses two new calls and retains an interval of width
+        # (old width + separation) / 2.
         if y1 <= y2:
             b = x2
         else:
@@ -137,11 +160,15 @@ def golden_section_search(function, a, b, delta):
     f, history = _setup(function, a, b, delta)
     if b - a <= 2 * delta:
         return _finish("Golden section", f, a, b, delta, history)
+    # q² = 1 - q places a surviving probe at the correct interior position
+    # of the next bracket. The first update uses two calls; after it, reuse
+    # leaves one new call per update, so K updates use K + 1 search calls.
     ratio = (math.sqrt(5) - 1) / 2
     x1, x2 = b - ratio * (b - a), a + ratio * (b - a)
     y1, y2 = f(x1), f(x2)
     while b - a > 2 * delta:
         if y1 <= y2:
+            # Keep the left interval; the old left probe becomes its right probe.
             b, x2, y2 = x2, x1, y1
             history.append((f.calls, a, b))
             if b - a <= 2 * delta:
@@ -151,6 +178,7 @@ def golden_section_search(function, a, b, delta):
                 raise ArithmeticError("Golden-section probes collapsed.")
             y1 = f(x1)
         else:
+            # Keep the right interval; the old right probe becomes its left probe.
             a, x1, y1 = x1, x2, y2
             history.append((f.calls, a, b))
             if b - a <= 2 * delta:
@@ -163,6 +191,7 @@ def golden_section_search(function, a, b, delta):
 
 
 def _fibonacci_numbers(n):
+    """Return F[0] through F[n]; here the sequence starts with 0, 1."""
     numbers = [0, 1]
     while len(numbers) <= n:
         numbers.append(numbers[-1] + numbers[-2])
@@ -170,7 +199,8 @@ def _fibonacci_numbers(n):
 
 
 def _fibonacci_index(length, target):
-    # The final distinct probe adds at most 1% to the ideal final width.
+    """Choose the first horizon whose worst-case width is within the target."""
+    # The ideal width is length/F[n]. The final distinct probe adds at most 1%.
     numbers = [0, 1, 1, 2]
     while 1.01 * length / numbers[-1] > target:
         numbers.append(numbers[-1] + numbers[-2])
@@ -183,14 +213,18 @@ def _fibonacci_pass(f, a, b, n, history):
     unit = (b - a) / numbers[n]
     epsilon = 0.01 * unit
     if n == 3:
+        # At the smallest horizon the two ideal probes are already coincident.
         retained = a + (b - a) / 2
         retained_value = f(retained)
     else:
+        # F[n-2] + F[n-1] = F[n], so the first two probes are symmetric.
         x1 = a + numbers[n - 2] * unit
         x2 = a + numbers[n - 1] * unit
         y1, y2 = f(x1), f(x2)
         m = n
         while m > 3:
+            # The next bracket uses the preceding Fibonacci ratio. In both
+            # branches we move a coordinate together with its cached value.
             if y1 <= y2:
                 b, x2, y2 = x2, x1, y1
                 m -= 1
@@ -242,6 +276,8 @@ def restarted_fibonacci(function, a, b, delta, stage_index=8):
     f, history = _setup(function, a, b, delta)
     stages = 0
     while b - a > 2 * delta:
+        # A smaller final horizon is enough when the retained interval is
+        # already close to the requested width. The counter spans all passes.
         n = min(stage_index, _fibonacci_index(b - a, 2 * delta))
         a, b = _fibonacci_pass(f, a, b, n, history)
         stages += 1
@@ -249,5 +285,6 @@ def restarted_fibonacci(function, a, b, delta, stage_index=8):
     return _finish(name, f, a, b, delta, history, stages)
 
 
+# Shared ordering for the CLI table and the algorithm tests.
 METHODS = (uniform_search, sequential_search, dichotomy_search,
            golden_section_search, fibonacci_search)
